@@ -2,10 +2,13 @@ import React, { useState } from 'react';
 import {
   AlertCircle,
   Check,
+  EyeOff,
+  FileText,
   Globe,
   Lock,
   Network,
   Shield,
+  ShieldCheck,
   Sliders,
   Trash2,
   Wifi,
@@ -18,6 +21,7 @@ import {
   SearchEngineId,
   ZeroSettings,
 } from '../types/browser';
+import { ClearSiteDataResult } from '../storage/zeroDb';
 import { INITIAL_REGIONS, SEARCH_ENGINES } from '../utils/url';
 import { triggerHaptic } from '../utils/haptics';
 import { PWAInstallControl } from './PWAInstallControl';
@@ -26,8 +30,11 @@ interface SettingsViewProps {
   settings: ZeroSettings;
   isOnline: boolean;
   historyCount: number;
+  privateTabCount: number;
   onUpdateSettings: (patch: Partial<ZeroSettings>) => void;
   onClearHistory: () => void;
+  onClearCacheAndSiteData: () => Promise<ClearSiteDataResult>;
+  onCloseAllPrivateTabs: () => void;
 }
 
 const SwitchRow: React.FC<{
@@ -72,8 +79,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   isOnline,
   historyCount,
+  privateTabCount,
   onUpdateSettings,
   onClearHistory,
+  onClearCacheAndSiteData,
+  onCloseAllPrivateTabs,
 }) => {
   const [proxyHost, setProxyHost] = useState(settings.proxyConfig.host);
   const [proxyPort, setProxyPort] = useState(settings.proxyConfig.port);
@@ -83,8 +93,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [proxySavedNotice, setProxySavedNotice] = useState(false);
   const [proxyFormError, setProxyFormError] = useState('');
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [clearingCacheData, setClearingCacheData] = useState(false);
+  const [clearCacheStatus, setClearCacheStatus] = useState<string | null>(null);
+  const [showPrivacyPolicy, setShowPrivacyPolicy] = useState(false);
 
   const selectedRegion = INITIAL_REGIONS.find((r) => r.code === settings.selectedRegion);
+
+  const handleClearCacheAndSiteDataClick = async () => {
+    setClearingCacheData(true);
+    triggerHaptic('medium');
+    try {
+      const res = await onClearCacheAndSiteData();
+      setClearCacheStatus(
+        `Cleared ${res.clearedCachesCount} runtime ${res.clearedCachesCount === 1 ? 'cache' : 'caches'} and ${res.clearedSameOriginCookies} same-origin ${res.clearedSameOriginCookies === 1 ? 'cookie' : 'cookies'}. Cross-origin WebView cookies remain managed by your browser/Telegram host.`
+      );
+    } finally {
+      setClearingCacheData(false);
+    }
+  };
 
   const handleSaveProxyConfig = (e: React.FormEvent) => {
     e.preventDefault();
@@ -228,30 +254,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </section>
 
-          {/* Privacy & Ad/Tracker Shield Architecture */}
+          {/* Privacy & Security */}
           <section
             aria-labelledby="settings-privacy-heading"
             className="rounded-2xl border border-white/[0.08] bg-[#101216]/95 p-5"
           >
-            <div className="flex items-center gap-2 mb-2">
+            <div className="flex items-center gap-2 mb-3">
               <Shield className="w-4 h-4 text-[#D6A85C]" aria-hidden="true" />
               <h2 id="settings-privacy-heading" className="font-display text-base font-semibold text-[#F5F5F5]">
-                Privacy &amp; Content Shield
+                Privacy &amp; Security
               </h2>
             </div>
 
-            <div className="mb-3 rounded-xl border border-[#D6A85C]/25 bg-[#D6A85C]/8 p-3 text-xs text-[#F0D5A0] flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 text-[#D6A85C] shrink-0 mt-0.5" aria-hidden="true" />
-              <span>
-                Protection switches store your browser-engine profile. Full ad and tracker request interception requires native WKWebView content-blocking rules and is not active in this web layer.
-              </span>
+            {/* Honest Private Browsing Disclosure */}
+            <div className="mb-3 rounded-xl border border-[#D6A85C]/25 bg-[#D6A85C]/8 p-3 text-xs text-[#F0D5A0] space-y-1">
+              <p className="font-semibold text-[#F5F5F5] flex items-center gap-1.5">
+                <EyeOff className="w-3.5 h-3.5 text-[#D6A85C] shrink-0" aria-hidden="true" />
+                <span>Private Browsing Scope</span>
+              </p>
+              <p className="text-[#F0D5A0]/90 leading-relaxed">
+                Private tabs prevent ZERO from saving local history or restoring private tabs across restarts. Private mode does not prevent tracking, IP visibility, fingerprinting, or third-party WebView cookies by visited sites, ISPs, or Telegram.
+              </p>
             </div>
 
             <div className="divide-y divide-white/[0.06]">
               <SwitchRow
                 id="setting-private-default"
                 label="Private Browsing Default"
-                description="Open new tabs without recording local history"
+                description="Open new tabs without recording local history or restoring tabs"
                 checked={settings.privateBrowsingDefault}
                 onChange={(val) => onUpdateSettings({ privateBrowsingDefault: val })}
               />
@@ -261,7 +291,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <label htmlFor="setting-cookies" className="text-sm font-medium text-[#F5F5F5]">
                     Cookie Policy
                   </label>
-                  <p className="text-xs text-[#858991]">Target engine storage isolation</p>
+                  <p className="text-xs text-[#858991]">Preference only · Active engine/proxy required</p>
                 </div>
                 <select
                   id="setting-cookies"
@@ -279,73 +309,175 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </select>
               </div>
 
-              <SwitchRow
-                id="setting-adblock"
-                label="Advertisement Blocking"
-                description="Native engine rule target"
-                checked={settings.adBlockingEnabled}
-                onChange={(val) => onUpdateSettings({ adBlockingEnabled: val })}
-              />
-              <SwitchRow
-                id="setting-popups"
-                label="Pop-up Protection"
-                description="Native engine rule target"
-                checked={settings.popupProtectionEnabled}
-                onChange={(val) => onUpdateSettings({ popupProtectionEnabled: val })}
-              />
-              <SwitchRow
-                id="setting-trackers"
-                label="Tracker Protection"
-                description="Native engine rule target"
-                checked={settings.trackerProtectionEnabled}
-                onChange={(val) => onUpdateSettings({ trackerProtectionEnabled: val })}
-              />
-              <SwitchRow
-                id="setting-redirects"
-                label="Malicious Redirect Protection"
-                description="Native engine rule target"
-                checked={settings.redirectProtectionEnabled}
-                onChange={(val) => onUpdateSettings({ redirectProtectionEnabled: val })}
-              />
-
-              <div className="pt-3 flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-medium text-[#F5F5F5]">Browsing History</p>
-                  <p className="text-xs text-[#858991] font-mono-tabular">
-                    {historyCount} {historyCount === 1 ? 'entry' : 'entries'} stored locally
-                  </p>
+              {/* Protection Preferences (Honest WebView Labels) */}
+              <div className="py-3 space-y-2">
+                <div className="rounded-xl border border-white/[0.08] bg-[#15181D]/80 p-2.5 text-xs text-[#858991] flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-[#D6A85C] shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    Shield toggles store your preferred profile only — not enforced in Telegram WebView without a native engine or proxy filter.
+                  </span>
                 </div>
-                {confirmClearHistory ? (
-                  <div className="flex items-center gap-2">
+                <div className="divide-y divide-white/[0.06]">
+                  <SwitchRow
+                    id="setting-adblock"
+                    label="Advertisement Blocking"
+                    description="Preference only · Active engine/proxy required"
+                    checked={settings.adBlockingEnabled}
+                    onChange={(val) => onUpdateSettings({ adBlockingEnabled: val })}
+                  />
+                  <SwitchRow
+                    id="setting-popups"
+                    label="Pop-up Protection"
+                    description="Preference only · Active engine/proxy required"
+                    checked={settings.popupProtectionEnabled}
+                    onChange={(val) => onUpdateSettings({ popupProtectionEnabled: val })}
+                  />
+                  <SwitchRow
+                    id="setting-trackers"
+                    label="Tracker Protection"
+                    description="Preference only · Active engine/proxy required"
+                    checked={settings.trackerProtectionEnabled}
+                    onChange={(val) => onUpdateSettings({ trackerProtectionEnabled: val })}
+                  />
+                  <SwitchRow
+                    id="setting-redirects"
+                    label="Malicious Redirect Protection"
+                    description="Preference only · Active engine/proxy required"
+                    checked={settings.redirectProtectionEnabled}
+                    onChange={(val) => onUpdateSettings({ redirectProtectionEnabled: val })}
+                  />
+                </div>
+              </div>
+
+              {/* Clear Browsing Data Controls */}
+              <div className="py-3 space-y-3">
+                <p className="text-xs font-medium uppercase tracking-wider text-[#858991]">
+                  Clear Browsing Data
+                </p>
+
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium text-[#F5F5F5]">Browsing History</p>
+                    <p className="text-xs text-[#858991] font-mono-tabular">
+                      {historyCount} {historyCount === 1 ? 'entry' : 'entries'} stored locally
+                    </p>
+                  </div>
+                  {confirmClearHistory ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic('medium');
+                          onClearHistory();
+                          setConfirmClearHistory(false);
+                        }}
+                        className="min-h-[40px] px-3 rounded-xl bg-red-600 text-xs font-semibold text-white"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearHistory(false)}
+                        className="min-h-[40px] px-3 rounded-xl border border-white/[0.08] text-xs text-[#858991]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={historyCount === 0}
+                      onClick={() => setConfirmClearHistory(true)}
+                      className="min-h-[40px] px-3.5 rounded-xl border border-white/[0.08] bg-[#15181D] text-xs font-medium text-[#F5F5F5] hover:border-red-500/50 disabled:opacity-40 inline-flex items-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Clear History</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[#F5F5F5]">Cache &amp; Same-Origin Site Data</p>
+                    <p className="text-xs text-[#858991]">
+                      Clears ZERO runtime caches &amp; accessible same-origin cookies
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={clearingCacheData}
+                    onClick={() => void handleClearCacheAndSiteDataClick()}
+                    className="min-h-[40px] px-3.5 rounded-xl border border-white/[0.08] bg-[#15181D] text-xs font-medium text-[#F5F5F5] hover:border-[#D6A85C]/50 disabled:opacity-45 inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-[#D6A85C]" />
+                    <span>{clearingCacheData ? 'Clearing…' : 'Clear Cache'}</span>
+                  </button>
+                </div>
+
+                {clearCacheStatus && (
+                  <p role="status" className="rounded-xl border border-[#D6A85C]/25 bg-[#15181D] p-2.5 text-xs text-[#F0D5A0]">
+                    {clearCacheStatus}
+                  </p>
+                )}
+
+                {privateTabCount > 0 && (
+                  <div className="flex items-center justify-between gap-3 pt-1">
+                    <div>
+                      <p className="text-sm font-medium text-[#F5F5F5]">Active Private Tabs</p>
+                      <p className="text-xs text-[#858991] font-mono-tabular">
+                        {privateTabCount} open in memory only
+                      </p>
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
                         triggerHaptic('medium');
-                        onClearHistory();
-                        setConfirmClearHistory(false);
+                        onCloseAllPrivateTabs();
                       }}
-                      className="min-h-[40px] px-3 rounded-xl bg-red-600 text-xs font-semibold text-white"
+                      className="min-h-[40px] px-3.5 rounded-xl border border-white/[0.08] bg-[#15181D] text-xs font-medium text-[#F0D5A0] hover:border-red-500/50 inline-flex items-center gap-1.5"
                     >
-                      Confirm
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmClearHistory(false)}
-                      className="min-h-[40px] px-3 rounded-xl border border-white/[0.08] text-xs text-[#858991]"
-                    >
-                      Cancel
+                      <EyeOff className="w-3.5 h-3.5" />
+                      <span>Close All Private</span>
                     </button>
                   </div>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={historyCount === 0}
-                    onClick={() => setConfirmClearHistory(true)}
-                    className="min-h-[40px] px-3.5 rounded-xl border border-white/[0.08] bg-[#15181D] text-xs font-medium text-[#F5F5F5] hover:border-red-500/50 disabled:opacity-40 inline-flex items-center gap-1.5"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Clear History</span>
-                  </button>
+                )}
+              </div>
+
+              {/* Safe Browsing & Privacy Policy */}
+              <div className="pt-3 space-y-2.5">
+                <div className="rounded-xl border border-white/[0.08] bg-[#15181D] p-3 flex items-start gap-2.5">
+                  <ShieldCheck className="w-4 h-4 text-[#D6A85C] shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="text-xs text-[#858991] space-y-1">
+                    <p className="font-medium text-[#F5F5F5]">Safe Browsing Safeguards</p>
+                    <p>
+                      ZERO neutralizes unsafe URI schemes (<span className="font-mono-tabular text-[#F5F5F5]">javascript:</span>, <span className="font-mono-tabular text-[#F5F5F5]">data:</span>, <span className="font-mono-tabular text-[#F5F5F5]">vbscript:</span>), upgrades bare domains to HTTPS, and respects site <span className="font-mono-tabular text-[#F5F5F5]">X-Frame-Options</span> / <span className="font-mono-tabular text-[#F5F5F5]">CSP</span> policies.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  aria-expanded={showPrivacyPolicy}
+                  onClick={() => setShowPrivacyPolicy((prev) => !prev)}
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-white/[0.08] bg-[#15181D] text-xs font-medium text-[#F5F5F5] hover:border-[#D6A85C]/40 flex items-center justify-between gap-2"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <FileText className="w-3.5 h-3.5 text-[#D6A85C]" aria-hidden="true" />
+                    <span>Privacy Policy Summary</span>
+                  </span>
+                  <span className="text-[#858991]">{showPrivacyPolicy ? 'Hide' : 'View'}</span>
+                </button>
+
+                {showPrivacyPolicy && (
+                  <div className="rounded-xl border border-white/[0.08] bg-[#08090B]/90 p-3 text-xs text-[#858991] space-y-1.5 leading-relaxed">
+                    <p className="text-[#F5F5F5] font-medium">Local-First Architecture</p>
+                    <p>
+                      ZERO contains no third-party analytics SDKs and runs no remote tracking telemetry. Non-private tabs, bookmarks, shortcuts, history, and preferences are stored locally in IndexedDB and localStorage on your device.
+                    </p>
+                    <p>
+                      Inside Telegram Mini Apps, non-private settings, shortcuts, and bookmarks may optionally sync to your Telegram CloudStorage; private tabs and private browsing activity are never written to IndexedDB, localStorage, or CloudStorage.
+                    </p>
+                  </div>
                 )}
               </div>
             </div>

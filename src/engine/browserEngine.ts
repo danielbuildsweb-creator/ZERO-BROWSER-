@@ -3,7 +3,7 @@ import { formatHostLabel, getFaviconUrl, resolveAddressInput, SEARCH_ENGINES } f
 import { isTelegramMiniApp } from '../utils/telegram';
 
 export interface EngineCapabilities {
-  runtime: 'web-foundation' | 'ios-wkwebview';
+  runtime: 'web-foundation' | 'ios-wkwebview' | 'remote-chromium';
   hostEnvironment: 'web' | 'telegram-mini-app';
   supportsArbitraryFrameEmbedding: boolean;
   supportsFullWebRendering: boolean;
@@ -19,6 +19,9 @@ export interface EngineCapabilities {
 export interface FrameCompatibilityAssessment {
   status: 'internal' | 'embeddable' | 'frame-blocked';
   host: string;
+  resolutionStrategy: 'internal' | 'direct-iframe' | 'official-embed-endpoint' | 'restricted';
+  frameSrcUrl?: string;
+  endpointNote?: string;
   policyReason?: string;
   allowsInlineFrame: boolean;
 }
@@ -104,6 +107,10 @@ const VERIFIED_RESTRICTED_HOSTS: RestrictedHostRule[] = [
     allowPathPattern: /^\/search/i,
   },
   {
+    pattern: /(^|\.)facebook\.com$/i,
+    reason: 'X-Frame-Options: DENY',
+  },
+  {
     pattern: /(^|\.)reddit\.com$/i,
     reason: 'X-Frame-Options: SAMEORIGIN',
   },
@@ -124,6 +131,63 @@ const VERIFIED_RESTRICTED_HOSTS: RestrictedHostRule[] = [
     reason: "X-Frame-Options: DENY & CSP frame-ancestors 'none'",
   },
 ];
+
+function resolveOfficialEmbedEndpoint(parsed: URL): { frameSrcUrl: string; endpointNote: string } | null {
+  const host = parsed.hostname.toLowerCase();
+
+  // Google Web Search supports official ?igu=1 framing on /webhp and /search without bypassing security headers
+  if (/(^|\.)google\.com$/i.test(host)) {
+    if (parsed.pathname === '/' || parsed.pathname === '/webhp') {
+      const target = new URL('https://www.google.com/webhp');
+      parsed.searchParams.forEach((value, key) => target.searchParams.set(key, value));
+      target.searchParams.set('igu', '1');
+      return {
+        frameSrcUrl: target.toString(),
+        endpointNote: 'Google Iframe Mode',
+      };
+    }
+    if (parsed.pathname === '/search' && parsed.searchParams.has('q')) {
+      const target = new URL(parsed.toString());
+      target.searchParams.set('igu', '1');
+      return {
+        frameSrcUrl: target.toString(),
+        endpointNote: 'Google Search (Iframe Mode)',
+      };
+    }
+  }
+
+  // Individual YouTube video links map to YouTube's official /embed/<id> player while preserving original URL
+  if (/(^|\.)youtube\.com$/i.test(host)) {
+    if (parsed.pathname === '/watch') {
+      const videoId = parsed.searchParams.get('v');
+      if (videoId && /^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
+        return {
+          frameSrcUrl: `https://www.youtube.com/embed/${videoId}`,
+          endpointNote: 'YouTube Official Embed',
+        };
+      }
+    }
+    const shortsMatch = parsed.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]{6,20})/);
+    if (shortsMatch) {
+      return {
+        frameSrcUrl: `https://www.youtube.com/embed/${shortsMatch[1]}`,
+        endpointNote: 'YouTube Official Embed',
+      };
+    }
+  }
+
+  if (host === 'youtu.be') {
+    const videoId = parsed.pathname.replace(/^\//, '').split('/')[0];
+    if (videoId && /^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
+      return {
+        frameSrcUrl: `https://www.youtube.com/embed/${videoId}`,
+        endpointNote: 'YouTube Official Embed',
+      };
+    }
+  }
+
+  return null;
+}
 
 export class WebFoundationEngine implements BrowserEngineAdapter {
   get capabilities(): EngineCapabilities {
@@ -157,6 +221,7 @@ export class WebFoundationEngine implements BrowserEngineAdapter {
       return {
         status: 'internal',
         host: url,
+        resolutionStrategy: 'internal',
         allowsInlineFrame: false,
       };
     }
@@ -164,18 +229,34 @@ export class WebFoundationEngine implements BrowserEngineAdapter {
     try {
       const parsed = new URL(url);
       const hostname = parsed.hostname.toLowerCase();
+
+      const officialEmbed = resolveOfficialEmbedEndpoint(parsed);
+      if (officialEmbed) {
+        return {
+          status: 'embeddable',
+          host: hostname,
+          resolutionStrategy: 'official-embed-endpoint',
+          frameSrcUrl: officialEmbed.frameSrcUrl,
+          endpointNote: officialEmbed.endpointNote,
+          allowsInlineFrame: true,
+        };
+      }
+
       for (const rule of VERIFIED_RESTRICTED_HOSTS) {
         if (rule.pattern.test(hostname)) {
           if (rule.allowPathPattern && rule.allowPathPattern.test(parsed.pathname)) {
             return {
               status: 'embeddable',
               host: hostname,
+              resolutionStrategy: 'direct-iframe',
+              frameSrcUrl: parsed.toString(),
               allowsInlineFrame: true,
             };
           }
           return {
             status: 'frame-blocked',
             host: hostname,
+            resolutionStrategy: 'restricted',
             policyReason: rule.reason,
             allowsInlineFrame: false,
           };
@@ -184,12 +265,15 @@ export class WebFoundationEngine implements BrowserEngineAdapter {
       return {
         status: 'embeddable',
         host: hostname,
+        resolutionStrategy: 'direct-iframe',
+        frameSrcUrl: parsed.toString(),
         allowsInlineFrame: true,
       };
     } catch {
       return {
         status: 'frame-blocked',
         host: url,
+        resolutionStrategy: 'restricted',
         policyReason: 'Invalid URL',
         allowsInlineFrame: false,
       };
@@ -244,6 +328,86 @@ export class WebFoundationEngine implements BrowserEngineAdapter {
 }
 
 export const webBrowserEngine = new WebFoundationEngine();
+
+export interface RemoteBrowserEngineConfig {
+  endpointUrl?: string;
+  transport?: 'webrtc' | 'websocket';
+}
+
+/**
+ * Architectural adapter contract for a future remote Chromium rendering backend.
+ * Keeps WebFoundationEngine intact while enabling full rendering for frame-restricted
+ * sites once remote browser infrastructure is connected. Unconfigured by default.
+ */
+export class RemoteBrowserEngine implements BrowserEngineAdapter {
+  private readonly config: RemoteBrowserEngineConfig;
+
+  constructor(config: RemoteBrowserEngineConfig = {}) {
+    this.config = config;
+  }
+
+  get isConfigured(): boolean {
+    return typeof this.config.endpointUrl === 'string' && this.config.endpointUrl.trim().length > 0;
+  }
+
+  get capabilities(): EngineCapabilities {
+    const configured = this.isConfigured;
+    return {
+      runtime: 'remote-chromium',
+      hostEnvironment: isTelegramMiniApp() ? 'telegram-mini-app' : 'web',
+      supportsArbitraryFrameEmbedding: configured,
+      supportsFullWebRendering: configured,
+      supportsCrossOriginJsExecution: configured,
+      supportsNativeCookiesAndAuth: configured,
+      supportsPersistentNativeSessions: configured,
+      supportsNetworkAdInterception: configured,
+      supportsProxyTunnelRouting: configured,
+      supportsDownloadInterception: configured,
+      supportsUserAgentSpoofing: configured,
+    };
+  }
+
+  resolveNavigationTarget(rawInput: string, engine: SearchEngineId) {
+    return webBrowserEngine.resolveNavigationTarget(rawInput, engine);
+  }
+
+  assessFrameCompatibility(url: string): FrameCompatibilityAssessment {
+    if (url.startsWith('zero://')) {
+      return {
+        status: 'internal',
+        host: url,
+        resolutionStrategy: 'internal',
+        allowsInlineFrame: false,
+      };
+    }
+    if (!this.isConfigured) {
+      return {
+        status: 'frame-blocked',
+        host: formatHostLabel(url),
+        resolutionStrategy: 'restricted',
+        policyReason: 'RemoteBrowserEngine endpoint is not configured',
+        allowsInlineFrame: false,
+      };
+    }
+    return {
+      status: 'embeddable',
+      host: formatHostLabel(url),
+      resolutionStrategy: 'direct-iframe',
+      frameSrcUrl: url,
+      allowsInlineFrame: true,
+    };
+  }
+
+  evaluateCompatibility(url: string): BrowserTab['compatibilityStatus'] {
+    return this.assessFrameCompatibility(url).status;
+  }
+
+  decidePolicyForLink(input: NavigationActionInput): NavigationPolicyDecision {
+    return webBrowserEngine.decidePolicyForLink(input);
+  }
+}
+
+export const remoteBrowserEngine = new RemoteBrowserEngine();
 
 export function buildWKWebViewConfig(settings: ZeroSettings): WKWebViewEngineConfig {
   return {
@@ -375,6 +539,26 @@ export function closeTabInList(
   }
   const nextIndex = Math.min(idx, remaining.length - 1);
   return { tabs: remaining, nextActiveTabId: remaining[nextIndex].id };
+}
+
+export function filterPersistableTabs(tabs: BrowserTab[]): BrowserTab[] {
+  return tabs.filter((t) => !t.isPrivate);
+}
+
+export function closeAllPrivateTabsInList(
+  tabs: BrowserTab[],
+  activeTabId: string
+): { tabs: BrowserTab[]; nextActiveTabId: string } {
+  const standardTabs = tabs.filter((t) => !t.isPrivate);
+  if (standardTabs.length === 0) {
+    const fresh = createBrowserTab({ url: 'zero://start', title: 'New Tab', isPrivate: false });
+    return { tabs: [fresh], nextActiveTabId: fresh.id };
+  }
+  const activeStillExists = standardTabs.some((t) => t.id === activeTabId);
+  return {
+    tabs: standardTabs,
+    nextActiveTabId: activeStillExists ? activeTabId : standardTabs[0].id,
+  };
 }
 
 export function getActiveShieldCount(settings: ZeroSettings): number {

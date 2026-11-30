@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
+  EyeOff,
   Globe,
   Home,
   Layers,
@@ -57,17 +58,33 @@ export const BrowserView: React.FC<BrowserViewProps> = ({
   );
   const [isEditingAddress, setIsEditingAddress] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [confirmPrivateBookmark, setConfirmPrivateBookmark] = useState(false);
+  const lastNavSubmitRef = useRef<{ value: string; at: number } | null>(null);
+  const addressInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setAddressDraft(tab.url === 'zero://start' ? '' : tab.url);
+    setConfirmPrivateBookmark(false);
   }, [tab.id, tab.url]);
 
   const handleSubmitAddress = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = addressDraft.trim();
     if (!trimmed) return;
+
+    const now = Date.now();
+    if (
+      lastNavSubmitRef.current &&
+      lastNavSubmitRef.current.value === trimmed &&
+      now - lastNavSubmitRef.current.at < 350
+    ) {
+      return;
+    }
+    lastNavSubmitRef.current = { value: trimmed, at: now };
+
     triggerHaptic('medium');
     setIsEditingAddress(false);
+    addressInputRef.current?.blur();
     onNavigateInput(trimmed, false);
   };
 
@@ -75,6 +92,16 @@ export const BrowserView: React.FC<BrowserViewProps> = ({
     triggerHaptic('light');
     setRefreshNonce((n) => n + 1);
     onRefresh();
+  };
+
+  const handleBookmarkClick = () => {
+    if (tab.isPrivate && !isBookmarked) {
+      triggerHaptic('light');
+      setConfirmPrivateBookmark(true);
+      return;
+    }
+    triggerHaptic('light');
+    onToggleBookmark();
   };
 
   const isInternal = tab.url.startsWith('zero://');
@@ -87,7 +114,13 @@ export const BrowserView: React.FC<BrowserViewProps> = ({
   return (
     <div className="flex flex-col w-full h-full pt-safe overflow-hidden">
       {/* Top Browser Toolbar (Full Width, Compact) */}
-      <header className="w-full shrink-0 border-b border-white/[0.08] bg-[#08090B]/95 backdrop-blur-md">
+      <header
+        className={`w-full shrink-0 border-b backdrop-blur-md transition-colors ${
+          tab.isPrivate
+            ? 'border-[#D6A85C]/30 bg-[#0B0C10]/95'
+            : 'border-white/[0.08] bg-[#08090B]/95'
+        }`}
+      >
         <div className="w-full px-2.5 sm:px-4 py-1.5 flex items-center gap-1.5 sm:gap-2">
           {/* Desktop/Tablet Inline Navigation Cluster */}
           <div className="hidden sm:flex items-center shrink-0">
@@ -138,8 +171,16 @@ export const BrowserView: React.FC<BrowserViewProps> = ({
 
           {/* Omnibox Address Bar */}
           <form onSubmit={handleSubmitAddress} className="flex-1 min-w-0">
-            <div className="flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#15181D] px-2.5 min-h-[40px] focus-within:border-[#D6A85C]/70 transition-colors">
-              {isInternal ? (
+            <div
+              className={`flex items-center gap-1.5 rounded-xl border px-2.5 min-h-[42px] focus-within:border-[#D6A85C]/70 transition-colors ${
+                tab.isPrivate
+                  ? 'border-[#D6A85C]/30 bg-[#15181D]'
+                  : 'border-white/[0.1] bg-[#15181D]'
+              }`}
+            >
+              {tab.isPrivate ? (
+                <EyeOff className="w-3.5 h-3.5 text-[#D6A85C] shrink-0" aria-label="Private browsing active" />
+              ) : isInternal ? (
                 <Shield className="w-3.5 h-3.5 text-[#D6A85C] shrink-0" aria-hidden="true" />
               ) : isHttps ? (
                 <Lock className="w-3.5 h-3.5 text-[#D6A85C] shrink-0" aria-hidden="true" />
@@ -151,18 +192,32 @@ export const BrowserView: React.FC<BrowserViewProps> = ({
                 Address or search bar
               </label>
               <input
+                ref={addressInputRef}
                 id="browser-address-input"
                 type="text"
                 inputMode="url"
+                enterKeyHint="go"
                 autoCapitalize="none"
                 autoComplete="off"
                 spellCheck={false}
                 value={isEditingAddress ? addressDraft : tab.url === 'zero://start' ? '' : addressDraft}
-                onFocus={() => setIsEditingAddress(true)}
+                onFocus={(e) => {
+                  setIsEditingAddress(true);
+                  const input = e.currentTarget;
+                  window.setTimeout(() => {
+                    if (document.activeElement === input) {
+                      input.select();
+                    }
+                  }, 30);
+                }}
                 onBlur={() => setIsEditingAddress(false)}
                 onChange={(e) => setAddressDraft(e.target.value)}
-                placeholder={`Search ${searchEngineName} or enter URL`}
-                className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm text-[#F5F5F5] placeholder:text-[#858991] focus:outline-none font-mono-tabular"
+                placeholder={
+                  tab.isPrivate
+                    ? `Private · Search ${searchEngineName} or enter URL`
+                    : `Search ${searchEngineName} or enter URL`
+                }
+                className="flex-1 min-w-0 truncate bg-transparent text-xs sm:text-sm text-[#F5F5F5] placeholder:text-[#858991] focus:outline-none font-mono-tabular"
               />
 
               {addressDraft.length > 0 && isEditingAddress && (
@@ -173,7 +228,7 @@ export const BrowserView: React.FC<BrowserViewProps> = ({
                     e.preventDefault();
                     setAddressDraft('');
                   }}
-                  className="p-1 text-[#858991] hover:text-[#F5F5F5] shrink-0"
+                  className="p-1.5 text-[#858991] hover:text-[#F5F5F5] shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -187,11 +242,8 @@ export const BrowserView: React.FC<BrowserViewProps> = ({
               <button
                 type="button"
                 aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
-                onClick={() => {
-                  triggerHaptic('light');
-                  onToggleBookmark();
-                }}
-                className={`min-h-[40px] min-w-[38px] sm:min-w-[40px] flex items-center justify-center rounded-lg transition-colors ${
+                onClick={handleBookmarkClick}
+                className={`min-h-[42px] min-w-[40px] flex items-center justify-center rounded-lg transition-colors ${
                   isBookmarked
                     ? 'text-[#D6A85C] bg-[#D6A85C]/12'
                     : 'text-[#858991] hover:text-[#F5F5F5] hover:bg-white/[0.06]'
@@ -208,7 +260,7 @@ export const BrowserView: React.FC<BrowserViewProps> = ({
                 triggerHaptic('light');
                 onOpenTabs();
               }}
-              className="min-h-[40px] px-2.5 flex items-center justify-center gap-1 rounded-lg border border-white/[0.08] bg-[#101216] text-[#F5F5F5] hover:border-[#D6A85C]/50 transition-colors shrink-0"
+              className="min-h-[42px] px-2.5 flex items-center justify-center gap-1 rounded-lg border border-white/[0.08] bg-[#101216] text-[#F5F5F5] hover:border-[#D6A85C]/50 transition-colors shrink-0"
             >
               <Layers className="w-3.5 h-3.5 text-[#D6A85C]" />
               <span className="font-mono-tabular text-xs font-semibold">{tabCount}</span>
@@ -217,9 +269,9 @@ export const BrowserView: React.FC<BrowserViewProps> = ({
         </div>
 
         {/* Loading Progress Hairline */}
-        <div className="h-[2px] w-full bg-transparent overflow-hidden">
+        <div className="h-[2px] w-full bg-transparent overflow-hidden" aria-hidden="true">
           {tab.isLoading && (
-            <div className="h-full w-3/4 bg-[#D6A85C] transition-all duration-300" />
+            <div className="h-full w-4/5 bg-gradient-to-r from-[#D6A85C]/40 via-[#F0D5A0] to-[#D6A85C] animate-pulse transition-all duration-300" />
           )}
         </div>
       </header>
@@ -234,7 +286,7 @@ export const BrowserView: React.FC<BrowserViewProps> = ({
             triggerHaptic('light');
             onBack();
           }}
-          className="min-h-[38px] min-w-[44px] flex items-center justify-center rounded-lg text-[#F5F5F5] hover:bg-white/[0.06] disabled:opacity-30 disabled:pointer-events-none"
+          className="min-h-[42px] min-w-[44px] flex items-center justify-center rounded-lg text-[#F5F5F5] hover:bg-white/[0.06] disabled:opacity-30 disabled:pointer-events-none"
         >
           <ArrowLeft className="w-4 h-4" />
         </button>
@@ -246,7 +298,7 @@ export const BrowserView: React.FC<BrowserViewProps> = ({
             triggerHaptic('light');
             onForward();
           }}
-          className="min-h-[38px] min-w-[44px] flex items-center justify-center rounded-lg text-[#F5F5F5] hover:bg-white/[0.06] disabled:opacity-30 disabled:pointer-events-none"
+          className="min-h-[42px] min-w-[44px] flex items-center justify-center rounded-lg text-[#F5F5F5] hover:bg-white/[0.06] disabled:opacity-30 disabled:pointer-events-none"
         >
           <ArrowRight className="w-4 h-4" />
         </button>
@@ -254,7 +306,7 @@ export const BrowserView: React.FC<BrowserViewProps> = ({
           type="button"
           aria-label="Refresh page"
           onClick={handleTriggerRefresh}
-          className="min-h-[38px] min-w-[44px] flex items-center justify-center rounded-lg text-[#F5F5F5] hover:bg-white/[0.06]"
+          className="min-h-[42px] min-w-[44px] flex items-center justify-center rounded-lg text-[#F5F5F5] hover:bg-white/[0.06]"
         >
           <RefreshCw className={`w-4 h-4 ${tab.isLoading ? 'animate-spin text-[#D6A85C]' : ''}`} />
         </button>
@@ -265,38 +317,47 @@ export const BrowserView: React.FC<BrowserViewProps> = ({
             triggerHaptic('light');
             onGoHome();
           }}
-          className="min-h-[38px] min-w-[44px] flex items-center justify-center rounded-lg text-[#F5F5F5] hover:bg-white/[0.06]"
+          className="min-h-[42px] min-w-[44px] flex items-center justify-center rounded-lg text-[#F5F5F5] hover:bg-white/[0.06]"
         >
           <Home className="w-4 h-4" />
         </button>
       </div>
 
       {/* Slim Edge-to-Edge Connection & Engine Strip */}
-      <div className="w-full shrink-0 px-3 py-1.5 border-b border-white/[0.08] bg-[#08090B] flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-[#858991]">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[#F5F5F5]">
-            {isOnline ? (
-              <Wifi className="w-3 h-3 text-[#D6A85C]" />
-            ) : (
-              <WifiOff className="w-3 h-3 text-amber-400" />
-            )}
-            <span>{isOnline ? 'Direct Connection' : 'Offline'}</span>
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>
-            {settings.connectionMode === 'direct'
-              ? 'No Proxy Tunnel'
-              : `${selectedRegionObj?.name ?? settings.selectedRegion} (Unconfigured)`}
-          </span>
-          {tab.isPrivate && (
+      <div
+        className={`w-full shrink-0 px-3 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs ${
+          tab.isPrivate
+            ? 'border-[#D6A85C]/25 bg-[#101216] text-[#F0D5A0]'
+            : 'border-white/[0.08] bg-[#08090B] text-[#858991]'
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          {tab.isPrivate ? (
+            <span className="inline-flex items-center gap-1.5 text-[#F0D5A0] font-medium">
+              <EyeOff className="w-3 h-3 text-[#D6A85C] shrink-0" aria-hidden="true" />
+              <span>Private Tab · Local history &amp; session excluded</span>
+            </span>
+          ) : (
             <>
+              <span className="inline-flex items-center gap-1.5 text-[#F5F5F5]">
+                {isOnline ? (
+                  <Wifi className="w-3 h-3 text-[#D6A85C]" />
+                ) : (
+                  <WifiOff className="w-3 h-3 text-amber-400" />
+                )}
+                <span>{isOnline ? 'Direct Connection' : 'Offline'}</span>
+              </span>
               <span aria-hidden="true">·</span>
-              <span className="text-[#F0D5A0]">Private Tab</span>
+              <span className="truncate">
+                {settings.connectionMode === 'direct'
+                  ? 'No Proxy Tunnel'
+                  : `${selectedRegionObj?.name ?? settings.selectedRegion} (Unconfigured)`}
+              </span>
             </>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 text-[#858991] shrink-0">
           {settings.viewportModePreference === 'desktop' ? (
             <Monitor className="w-3 h-3 text-[#858991]" aria-hidden="true" />
           ) : (
@@ -305,6 +366,39 @@ export const BrowserView: React.FC<BrowserViewProps> = ({
           <span>{settings.viewportModePreference === 'desktop' ? 'Desktop Target' : 'Mobile Target'}</span>
         </div>
       </div>
+
+      {/* Explicit Confirmation Strip Before Saving a Private Tab to Permanent Bookmarks */}
+      {confirmPrivateBookmark && tab.isPrivate && !isBookmarked && (
+        <div
+          role="dialog"
+          aria-label="Confirm permanent bookmark from private tab"
+          className="w-full shrink-0 px-3 py-2 border-b border-[#D6A85C]/30 bg-[#15181D] flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <span className="text-[#F0D5A0]">
+            Private tab: save this page to permanent bookmarks?
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('success');
+                setConfirmPrivateBookmark(false);
+                onToggleBookmark();
+              }}
+              className="min-h-[34px] px-3 rounded-lg bg-[#D6A85C] text-[#08090B] font-semibold hover:bg-[#F0D5A0]"
+            >
+              Save Permanently
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmPrivateBookmark(false)}
+              className="min-h-[34px] px-3 rounded-lg border border-white/[0.1] text-[#858991] hover:text-[#F5F5F5]"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Full-Viewport Content Area (100% Width & Remaining Height Between Toolbar & Bottom Nav) */}
       <div className="flex-1 w-full min-h-0 flex flex-col overflow-hidden">
@@ -361,6 +455,10 @@ export const BrowserView: React.FC<BrowserViewProps> = ({
                   <div className="py-2.5 flex items-center justify-between gap-4">
                     <dt className="text-[#858991]">Native Target Bridge</dt>
                     <dd className="font-mono-tabular text-[#D6A85C]">AppleWKWebView (Phase 2)</dd>
+                  </div>
+                  <div className="py-2.5 flex items-center justify-between gap-4">
+                    <dt className="text-[#858991]">Remote Chromium Adapter</dt>
+                    <dd className="text-[#858991]">RemoteBrowserEngine (Unconfigured)</dd>
                   </div>
                   <div className="py-2.5 flex items-center justify-between gap-4">
                     <dt className="text-[#858991]">WKWebView Cookies &amp; Auth</dt>

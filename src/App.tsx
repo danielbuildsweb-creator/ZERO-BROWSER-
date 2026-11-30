@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WifiOff } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -19,6 +19,7 @@ import {
   DEFAULT_BOOKMARKS,
   DEFAULT_SETTINGS,
   DEFAULT_SHORTCUTS,
+  clearSupportedSiteAndCacheData,
   hydrateZeroState,
   persistBookmarks,
   persistHistory,
@@ -28,6 +29,7 @@ import {
   saveSettings,
 } from './storage/zeroDb';
 import {
+  closeAllPrivateTabsInList,
   closeTabInList,
   createBrowserTab,
   goBackTabState,
@@ -155,10 +157,24 @@ export default function App() {
     []
   );
 
+  const lastNavDispatchRef = useRef<{ url: string; at: number } | null>(null);
+
   const handleNavigateUrlOrSearch = useCallback(
     (rawInput: string, engineOverride?: SearchEngineId, forceNewTab?: boolean) => {
       const engine = engineOverride ?? settings.defaultSearchEngine;
       const resolved = webBrowserEngine.resolveNavigationTarget(rawInput, engine);
+      const now = Date.now();
+      if (
+        !forceNewTab &&
+        activeScreen === 'browser' &&
+        activeTab?.url === resolved.url &&
+        lastNavDispatchRef.current?.url === resolved.url &&
+        now - lastNavDispatchRef.current.at < 350
+      ) {
+        return;
+      }
+      lastNavDispatchRef.current = { url: resolved.url, at: now };
+
       const shouldOpenNewTab =
         forceNewTab ?? (settings.openLinksInNewTab && !!activeTab && activeTab.url !== 'zero://start');
 
@@ -169,9 +185,12 @@ export default function App() {
           isPrivate: settings.privateBrowsingDefault,
         });
         created.isLoading = created.compatibilityStatus === 'embeddable';
-        updateTabs((prev) => [...prev, created]);
+        updateTabs((prev) => {
+          const next = [...prev, created];
+          saveActiveTabId(created.id, next);
+          return next;
+        });
         setActiveTabId(created.id);
-        saveActiveTabId(created.id);
         recordHistory(resolved.title, resolved.url, created.isPrivate, resolved.engineUsed);
       } else if (activeTab) {
         updateTabs((prev) =>
@@ -185,6 +204,7 @@ export default function App() {
       setActiveScreen('browser');
     },
     [
+      activeScreen,
       activeTab,
       recordHistory,
       settings.defaultSearchEngine,
@@ -225,20 +245,26 @@ export default function App() {
         title: isPrivate ? 'Private Tab' : 'New Tab',
         isPrivate: isPrivate ?? settings.privateBrowsingDefault,
       });
-      updateTabs((prev) => [...prev, fresh]);
+      updateTabs((prev) => {
+        const next = [...prev, fresh];
+        saveActiveTabId(fresh.id, next);
+        return next;
+      });
       setActiveTabId(fresh.id);
-      saveActiveTabId(fresh.id);
       setActiveScreen('browser');
     },
     [settings.privateBrowsingDefault, updateTabs]
   );
 
-  const handleSelectTab = useCallback((tabId: string) => {
-    triggerHaptic('selection');
-    setActiveTabId(tabId);
-    saveActiveTabId(tabId);
-    setActiveScreen('browser');
-  }, []);
+  const handleSelectTab = useCallback(
+    (tabId: string) => {
+      triggerHaptic('selection');
+      setActiveTabId(tabId);
+      saveActiveTabId(tabId, tabs);
+      setActiveScreen('browser');
+    },
+    [tabs]
+  );
 
   const handleCloseTab = useCallback(
     (tabId: string) => {
@@ -246,12 +272,22 @@ export default function App() {
         const result = closeTabInList(prev, tabId, activeTabId);
         void persistTabs(result.tabs);
         setActiveTabId(result.nextActiveTabId);
-        saveActiveTabId(result.nextActiveTabId);
+        saveActiveTabId(result.nextActiveTabId, result.tabs);
         return result.tabs;
       });
     },
     [activeTabId]
   );
+
+  const handleCloseAllPrivateTabs = useCallback(() => {
+    setTabs((prev) => {
+      const result = closeAllPrivateTabsInList(prev, activeTabId);
+      void persistTabs(result.tabs);
+      setActiveTabId(result.nextActiveTabId);
+      saveActiveTabId(result.nextActiveTabId, result.tabs);
+      return result.tabs;
+    });
+  }, [activeTabId]);
 
   const handleAddShortcut = useCallback((title: string, url: string) => {
     const item: QuickAccessShortcut = {
@@ -432,6 +468,7 @@ export default function App() {
                 onChangeSearchEngine={(engine) =>
                   handleUpdateSettings({ defaultSearchEngine: engine })
                 }
+                onCreatePrivateTab={() => handleCreateTab(true)}
                 onAddShortcut={handleAddShortcut}
                 onRemoveShortcut={handleRemoveShortcut}
                 onOpenSettings={() => setActiveScreen('settings')}
@@ -473,6 +510,7 @@ export default function App() {
                 onSelectTab={handleSelectTab}
                 onCreateTab={handleCreateTab}
                 onCloseTab={handleCloseTab}
+                onCloseAllPrivateTabs={handleCloseAllPrivateTabs}
               />
             )}
 
@@ -495,8 +533,11 @@ export default function App() {
                 settings={settings}
                 isOnline={isOnline}
                 historyCount={history.length}
+                privateTabCount={tabs.filter((t) => t.isPrivate).length}
                 onUpdateSettings={handleUpdateSettings}
                 onClearHistory={handleClearAllHistory}
+                onClearCacheAndSiteData={clearSupportedSiteAndCacheData}
+                onCloseAllPrivateTabs={handleCloseAllPrivateTabs}
               />
             )}
           </motion.div>

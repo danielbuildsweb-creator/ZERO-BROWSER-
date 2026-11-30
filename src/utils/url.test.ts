@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   formatHostLabel,
+  getLocalSearchSuggestions,
   isValidHttpUrl,
   resolveAddressInput,
   INITIAL_REGIONS,
@@ -67,4 +68,31 @@ test('INITIAL_REGIONS contains all 9 required countries marked unconfigured', ()
     'Singapore',
   ]);
   assert.ok(INITIAL_REGIONS.every((r) => r.endpointStatus === 'unconfigured'));
+});
+
+test('getLocalSearchSuggestions matches across shortcuts, bookmarks, and history without duplicates', () => {
+  const shortcuts = [
+    { id: 's1', title: 'Wikipedia', url: 'https://www.wikipedia.org' },
+    { id: 's2', title: 'Facebook', url: 'https://www.facebook.com' },
+  ];
+  const bookmarks = [
+    { id: 'b1', title: 'Wikipedia Bookmark', url: 'https://www.wikipedia.org' },
+    { id: 'b2', title: 'Wiki Spec', url: 'https://en.wikipedia.org/wiki/Web' },
+  ];
+  const history = [
+    { id: 'h1', title: 'Wikimedia Commons', url: 'https://commons.wikimedia.org' },
+    { id: 'h2', title: 'Reddit', url: 'https://www.reddit.com' },
+  ];
+
+  const matches = getLocalSearchSuggestions('wiki', shortcuts, bookmarks, history, 2);
+  assert.equal(matches.length, 2);
+  assert.deepEqual(
+    matches.map((m) => ({ source: m.source, url: m.url })),
+    [
+      { source: 'shortcut', url: 'https://www.wikipedia.org' },
+      { source: 'bookmark', url: 'https://en.wikipedia.org/wiki/Web' },
+    ]
+  );
+
+  assert.deepEqual(getLocalSearchSuggestions('   ', shortcuts, bookmarks, history), []);
 });

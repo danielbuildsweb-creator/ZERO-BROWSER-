@@ -5,7 +5,7 @@ import {
   QuickAccessShortcut,
   ZeroSettings,
 } from '../types/browser';
-import { createBrowserTab } from '../engine/browserEngine';
+import { createBrowserTab, filterPersistableTabs } from '../engine/browserEngine';
 
 const DB_NAME = 'zero-browser-db';
 const DB_VERSION = 1;
@@ -13,6 +13,7 @@ const DB_VERSION = 1;
 const SETTINGS_STORAGE_KEY = 'zero.settings.v1';
 const ACTIVE_TAB_STORAGE_KEY = 'zero.activeTabId.v1';
 const SEEDED_FLAG_KEY = 'zero.seeded.v1';
+const SHORTCUTS_V2_FLAG_KEY = 'zero.shortcuts.v2';
 
 export const DEFAULT_SETTINGS: ZeroSettings = {
   defaultSearchEngine: 'google',
@@ -48,12 +49,13 @@ export const DEFAULT_SETTINGS: ZeroSettings = {
 };
 
 export const DEFAULT_SHORTCUTS: QuickAccessShortcut[] = [
-  { id: 'sc-google', title: 'Google', url: 'https://www.google.com', iconKey: 'google', createdAt: 1 },
-  { id: 'sc-youtube', title: 'YouTube', url: 'https://www.youtube.com', iconKey: 'youtube', createdAt: 2 },
-  { id: 'sc-reddit', title: 'Reddit', url: 'https://www.reddit.com', iconKey: 'reddit', createdAt: 3 },
-  { id: 'sc-linkedin', title: 'LinkedIn', url: 'https://www.linkedin.com', iconKey: 'linkedin', createdAt: 4 },
-  { id: 'sc-wikipedia', title: 'Wikipedia', url: 'https://www.wikipedia.org', iconKey: 'wikipedia', createdAt: 5 },
-  { id: 'sc-x', title: 'X', url: 'https://x.com', iconKey: 'x', createdAt: 6 },
+  { id: 'sc-google', title: 'Google', url: 'https://www.google.com/', iconKey: 'google', createdAt: 1 },
+  { id: 'sc-youtube', title: 'YouTube', url: 'https://www.youtube.com/', iconKey: 'youtube', createdAt: 2 },
+  { id: 'sc-facebook', title: 'Facebook', url: 'https://www.facebook.com/', iconKey: 'facebook', createdAt: 3 },
+  { id: 'sc-reddit', title: 'Reddit', url: 'https://www.reddit.com/', iconKey: 'reddit', createdAt: 4 },
+  { id: 'sc-linkedin', title: 'LinkedIn', url: 'https://www.linkedin.com/', iconKey: 'linkedin', createdAt: 5 },
+  { id: 'sc-wikipedia', title: 'Wikipedia', url: 'https://www.wikipedia.org/', iconKey: 'wikipedia', createdAt: 6 },
+  { id: 'sc-x', title: 'X', url: 'https://x.com/', iconKey: 'x', createdAt: 7 },
 ];
 
 export const DEFAULT_BOOKMARKS: BookmarkItem[] = [
@@ -171,8 +173,19 @@ export function loadActiveTabId(): string | null {
   }
 }
 
-export function saveActiveTabId(tabId: string): void {
+export function saveActiveTabId(tabId: string, tabs?: BrowserTab[]): void {
   try {
+    const target = tabs?.find((t) => t.id === tabId);
+    if (target?.isPrivate) {
+      // Never persist a private tab as the active startup tab
+      const fallbackStandard = tabs?.find((t) => !t.isPrivate);
+      if (fallbackStandard) {
+        localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, fallbackStandard.id);
+      } else {
+        localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
+      }
+      return;
+    }
     localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, tabId);
   } catch {
     // Ignore storage errors
@@ -218,13 +231,38 @@ export async function hydrateZeroState(): Promise<InitialHydratedState> {
       }
       if (tabs.length === 0) {
         tabs = [initialTab];
-        await replaceStoreItems('tabs', tabs);
+        await replaceStoreItems('tabs', filterPersistableTabs(tabs));
       }
       localStorage.setItem(SEEDED_FLAG_KEY, '1');
+      localStorage.setItem(SHORTCUTS_V2_FLAG_KEY, '1');
+    } else if (localStorage.getItem(SHORTCUTS_V2_FLAG_KEY) !== '1') {
+      // Non-destructively insert Facebook shortcut once for existing users upgrading to v2
+      const hasFacebook = shortcuts.some(
+        (s) => s.id === 'sc-facebook' || s.url.toLowerCase().includes('facebook.com')
+      );
+      if (!hasFacebook) {
+        const facebookDefault = DEFAULT_SHORTCUTS.find((s) => s.id === 'sc-facebook');
+        if (facebookDefault) {
+          const insertAt = Math.min(2, shortcuts.length);
+          shortcuts = [
+            ...shortcuts.slice(0, insertAt),
+            facebookDefault,
+            ...shortcuts.slice(insertAt),
+          ];
+          await replaceStoreItems('shortcuts', shortcuts);
+        }
+      }
+      localStorage.setItem(SHORTCUTS_V2_FLAG_KEY, '1');
     }
+
+    // Never restore private tabs from previous sessions
+    const hadPrivateTabs = tabs.some((t) => t.isPrivate);
+    tabs = filterPersistableTabs(tabs);
 
     if (!settings.preserveTabsAcrossSessions || tabs.length === 0) {
       tabs = [initialTab];
+      await replaceStoreItems('tabs', filterPersistableTabs(tabs));
+    } else if (hadPrivateTabs) {
       await replaceStoreItems('tabs', tabs);
     }
 
@@ -258,7 +296,8 @@ export async function hydrateZeroState(): Promise<InitialHydratedState> {
 
 export async function persistTabs(tabs: BrowserTab[]): Promise<void> {
   try {
-    await replaceStoreItems('tabs', tabs);
+    // Only non-private tabs are eligible for persistent IndexedDB storage
+    await replaceStoreItems('tabs', filterPersistableTabs(tabs));
   } catch {
     // Graceful no-op fallback
   }
@@ -286,4 +325,56 @@ export async function persistShortcuts(shortcuts: QuickAccessShortcut[]): Promis
   } catch {
     // Graceful no-op fallback
   }
+}
+
+export interface ClearSiteDataResult {
+  clearedCachesCount: number;
+  clearedSameOriginCookies: number;
+  cacheApiSupported: boolean;
+}
+
+/**
+ * Clears runtime-accessible Cache Storage and same-origin non-HttpOnly cookies.
+ * Cross-origin website cookies inside Telegram WebView remain managed by the host WebView.
+ */
+export async function clearSupportedSiteAndCacheData(): Promise<ClearSiteDataResult> {
+  let clearedCachesCount = 0;
+  let cacheApiSupported = false;
+
+  if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {
+    cacheApiSupported = true;
+    try {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys.map(async (key) => {
+          const deleted = await caches.delete(key);
+          if (deleted) clearedCachesCount += 1;
+        })
+      );
+    } catch {
+      // Ignore restricted cache environments
+    }
+  }
+
+  let clearedSameOriginCookies = 0;
+  if (typeof document !== 'undefined' && typeof document.cookie === 'string' && document.cookie) {
+    try {
+      const cookies = document.cookie.split(';');
+      for (const cookie of cookies) {
+        const eqIdx = cookie.indexOf('=');
+        const name = (eqIdx > -1 ? cookie.slice(0, eqIdx) : cookie).trim();
+        if (!name) continue;
+        document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+        clearedSameOriginCookies += 1;
+      }
+    } catch {
+      // Ignore cookie write errors
+    }
+  }
+
+  return {
+    clearedCachesCount,
+    clearedSameOriginCookies,
+    cacheApiSupported,
+  };
 }

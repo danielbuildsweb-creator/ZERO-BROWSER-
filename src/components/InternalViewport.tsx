@@ -4,20 +4,17 @@ import {
   ArrowLeft,
   Check,
   Copy,
+  ExternalLink,
   Globe,
   Home,
   Loader2,
   RefreshCw,
-  Search,
   ShieldAlert,
 } from 'lucide-react';
 import { BrowserTab } from '../types/browser';
-import {
-  buildEmbeddableSearchUrl,
-  extractSearchQueryFromUrl,
-  webBrowserEngine,
-} from '../engine/browserEngine';
+import { webBrowserEngine } from '../engine/browserEngine';
 import { formatHostLabel } from '../utils/url';
+import { getTelegramWebApp, isTelegramMiniApp } from '../utils/telegram';
 import { SiteFavicon } from './SiteFavicon';
 
 interface InternalViewportProps {
@@ -46,7 +43,6 @@ export const InternalViewport: React.FC<InternalViewportProps> = ({
     () => webBrowserEngine.assessFrameCompatibility(tab.url),
     [tab.url]
   );
-  const searchQuery = useMemo(() => extractSearchQueryFromUrl(tab.url), [tab.url]);
 
   const [runtimeBlocked, setRuntimeBlocked] = useState(false);
   const [runtimeErrorReason, setRuntimeErrorReason] = useState<string | null>(null);
@@ -64,6 +60,8 @@ export const InternalViewport: React.FC<InternalViewportProps> = ({
 
   const shouldRenderIframe =
     assessment.allowsInlineFrame ? !runtimeBlocked : forceFrameAttempt && !runtimeBlocked;
+
+  const frameSrc = assessment.frameSrcUrl ?? tab.url;
 
   // Listen for CSP frame-ancestors violations and load timeouts while iframe is active
   useEffect(() => {
@@ -98,7 +96,7 @@ export const InternalViewport: React.FC<InternalViewportProps> = ({
   }, [shouldRenderIframe, tab.id, tab.url, assessment.host, onLoadComplete]);
 
   // Attach same-origin anchor interception when accessible (cross-origin frames are
-  // isolated by browser Same-Origin Policy until native WKWebView integration).
+  // isolated by browser Same-Origin Policy until native WKWebView or RemoteBrowserEngine).
   const attachAccessibleDocumentHandlers = () => {
     const iframe = iframeRef.current;
     if (!iframe) return;
@@ -145,6 +143,7 @@ export const InternalViewport: React.FC<InternalViewportProps> = ({
   };
 
   const hostLabel = formatHostLabel(tab.url);
+  const inTelegram = isTelegramMiniApp();
 
   if (!shouldRenderIframe) {
     const reasonText =
@@ -155,74 +154,73 @@ export const InternalViewport: React.FC<InternalViewportProps> = ({
     return (
       <div
         data-testid="compatibility-notice"
-        className="flex-1 w-full h-full min-h-0 bg-[#08090B]/95 overflow-y-auto flex flex-col justify-center px-5 sm:px-8 py-6"
+        className="flex-1 w-full h-full min-h-0 bg-[#08090B]/95 overflow-y-auto flex items-center justify-center px-4 py-6"
       >
-        <div className="max-w-xl mx-auto w-full">
-          <div className="flex items-start gap-3.5">
-            <SiteFavicon url={tab.url} title={tab.title} size="lg" />
+        <div className="max-w-md w-full rounded-2xl border border-white/[0.08] bg-[#101216]/95 p-5 space-y-4">
+          <div className="flex items-start gap-3">
+            <SiteFavicon url={tab.url} title={tab.title} size="md" />
             <div className="min-w-0 flex-1">
-              <h2 className="font-display text-lg sm:text-2xl font-semibold text-[#F5F5F5] truncate">
+              <h2 className="font-display text-base sm:text-lg font-semibold text-[#F5F5F5] truncate">
                 {tab.title}
               </h2>
-              <p className="mt-0.5 text-xs sm:text-sm text-[#858991] font-mono-tabular truncate">
+              <p className="mt-0.5 text-xs text-[#858991] font-mono-tabular break-all line-clamp-2">
                 {tab.url}
               </p>
             </div>
           </div>
 
-          <div className="mt-6 pt-5 border-t border-white/[0.08] space-y-2.5">
-            <div className="flex items-center gap-2 text-sm sm:text-base font-semibold text-[#F5F5F5]">
-              <ShieldAlert className="w-4 h-4 text-[#D6A85C] shrink-0" aria-hidden="true" />
-              <span>Inline Viewing Restricted by {hostLabel}</span>
-            </div>
-            <p className="text-sm text-[#858991] leading-relaxed">
-              {hostLabel} blocks web iframe embedding ({reasonText}). Temporary iframe preview respects this security restriction and keeps you inside ZERO. Full rendering, authentication, cookies, and link handling for this site require ZERO&apos;s native iOS Apple WKWebView engine.
+          <div className="rounded-xl border border-white/[0.06] bg-[#15181D]/85 p-3 space-y-1">
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-[#F0D5A0]">
+              <ShieldAlert className="w-3.5 h-3.5 text-[#D6A85C] shrink-0" aria-hidden="true" />
+              <span>Blocked by {hostLabel} security policy</span>
+            </p>
+            <p className="text-xs text-[#858991] leading-relaxed">
+              {hostLabel} sends <span className="font-mono-tabular text-[#F5F5F5]">{reasonText}</span>, preventing inline iframe embedding inside web apps. Full inline rendering requires a native WKWebView or remote browser engine.
             </p>
           </div>
 
-          <div className="mt-6 flex flex-wrap items-center gap-2.5">
-            {searchQuery && (
+          <div className="flex flex-wrap items-center gap-2">
+            {inTelegram ? (
               <button
                 type="button"
-                onClick={() => onNavigateUrl(buildEmbeddableSearchUrl(searchQuery), false)}
-                className="min-h-[44px] px-4 rounded-xl bg-[#D6A85C] text-[#08090B] text-xs sm:text-sm font-semibold hover:bg-[#F0D5A0] inline-flex items-center gap-2 transition-colors"
+                onClick={() => getTelegramWebApp()?.openLink?.(tab.url)}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#D6A85C] text-[#08090B] text-xs font-semibold hover:bg-[#F0D5A0] inline-flex items-center gap-1.5 transition-colors"
               >
-                <Search className="w-4 h-4" />
-                <span>View Search in Bing inside ZERO</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Open Externally</span>
               </button>
-            )}
-
-            {!searchQuery && assessment.host.endsWith('bing.com') && (
-              <button
-                type="button"
-                onClick={() => onNavigateUrl(buildEmbeddableSearchUrl('ZERO browser'), false)}
-                className="min-h-[44px] px-4 rounded-xl bg-[#D6A85C] text-[#08090B] text-xs sm:text-sm font-semibold hover:bg-[#F0D5A0] inline-flex items-center gap-2 transition-colors"
+            ) : (
+              <a
+                href={tab.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#D6A85C] text-[#08090B] text-xs font-semibold hover:bg-[#F0D5A0] inline-flex items-center gap-1.5 transition-colors"
               >
-                <Search className="w-4 h-4" />
-                <span>Open Bing Search inside ZERO</span>
-              </button>
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Open Externally</span>
+              </a>
             )}
 
             {tab.backStack.length > 0 && (
               <button
                 type="button"
                 onClick={onGoBack}
-                className="min-h-[44px] px-4 rounded-xl border border-white/[0.08] bg-[#15181D] text-xs sm:text-sm font-medium text-[#F5F5F5] hover:border-[#D6A85C]/40 inline-flex items-center gap-1.5 transition-colors"
+                className="min-h-[40px] px-3 rounded-xl border border-white/[0.08] bg-[#15181D] text-xs font-medium text-[#F5F5F5] hover:border-[#D6A85C]/40 inline-flex items-center gap-1.5 transition-colors"
               >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Go Back</span>
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={handleCopyUrl}
-              className="min-h-[44px] px-3.5 rounded-xl border border-white/[0.08] bg-[#15181D] text-xs font-medium text-[#F5F5F5] hover:border-[#D6A85C]/40 inline-flex items-center gap-1.5 transition-colors"
+              className="min-h-[40px] px-3 rounded-xl border border-white/[0.08] bg-[#15181D] text-xs font-medium text-[#F5F5F5] hover:border-[#D6A85C]/40 inline-flex items-center gap-1.5 transition-colors"
             >
               {copiedUrl ? (
                 <>
                   <Check className="w-3.5 h-3.5 text-[#D6A85C]" />
-                  <span>Copied URL</span>
+                  <span>Copied</span>
                 </>
               ) : (
                 <>
@@ -239,47 +237,20 @@ export const InternalViewport: React.FC<InternalViewportProps> = ({
                 setForceFrameAttempt(true);
                 setIframeReady(false);
               }}
-              className="min-h-[44px] px-3.5 rounded-xl border border-white/[0.08] bg-[#15181D] text-xs font-medium text-[#858991] hover:text-[#F5F5F5] hover:border-white/[0.2] inline-flex items-center gap-1.5 transition-colors"
+              className="min-h-[40px] px-3 rounded-xl border border-white/[0.08] bg-[#15181D] text-xs font-medium text-[#858991] hover:text-[#F5F5F5] inline-flex items-center gap-1.5 transition-colors"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              <span>Test Live Frame</span>
+              <span>Retry</span>
             </button>
 
             <button
               type="button"
               onClick={onGoHome}
-              className="min-h-[44px] px-3.5 rounded-xl border border-white/[0.08] bg-[#15181D] text-xs font-medium text-[#858991] hover:text-[#F5F5F5] inline-flex items-center gap-1.5 transition-colors"
+              className="min-h-[40px] px-3 rounded-xl border border-white/[0.08] bg-[#15181D] text-xs font-medium text-[#858991] hover:text-[#F5F5F5] inline-flex items-center gap-1.5 transition-colors"
             >
               <Home className="w-3.5 h-3.5" />
-              <span>ZERO Home</span>
+              <span>Home</span>
             </button>
-          </div>
-
-          <div className="mt-6 pt-4 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2 text-xs text-[#858991]">
-            <span>Destinations supporting temporary iframe preview:</span>
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => onNavigateUrl('https://www.wikipedia.org', false)}
-                className="text-[#D6A85C] hover:text-[#F0D5A0] underline-offset-4 hover:underline"
-              >
-                wikipedia.org
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigateUrl('https://www.bing.com/search?q=ZERO+browser', false)}
-                className="text-[#D6A85C] hover:text-[#F0D5A0] underline-offset-4 hover:underline"
-              >
-                bing.com/search
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigateUrl('https://example.com', false)}
-                className="text-[#D6A85C] hover:text-[#F0D5A0] underline-offset-4 hover:underline"
-              >
-                example.com
-              </button>
-            </div>
           </div>
         </div>
       </div>
@@ -291,16 +262,18 @@ export const InternalViewport: React.FC<InternalViewportProps> = ({
       data-testid="internal-browser-viewport"
       className="flex-1 w-full h-full min-h-0 flex flex-col bg-[#08090B]"
     >
-      {/* Full-bleed Edge-to-Edge Frame Status Strip */}
-      <div className="w-full px-3 py-1.5 border-b border-white/[0.08] bg-[#101216] flex flex-wrap items-center justify-between gap-2 text-xs text-[#858991] shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
+      {/* Slim Frame Status Strip */}
+      <div className="w-full px-3 py-1 border-b border-white/[0.08] bg-[#101216] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#858991] shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           {!iframeReady ? (
-            <Loader2 className="w-3.5 h-3.5 text-[#D6A85C] animate-spin shrink-0" />
+            <Loader2 className="w-3 h-3 text-[#D6A85C] animate-spin shrink-0" />
           ) : (
-            <Globe className="w-3.5 h-3.5 text-[#D6A85C] shrink-0" />
+            <Globe className="w-3 h-3 text-[#D6A85C] shrink-0" />
           )}
           <span className="truncate">
-            {iframeReady ? `Web Preview · ${hostLabel}` : `Loading ${hostLabel}...`}
+            {iframeReady
+              ? `${assessment.endpointNote ?? 'Web Preview'} · ${hostLabel}`
+              : `Loading ${hostLabel}...`}
           </span>
         </div>
 
@@ -317,18 +290,18 @@ export const InternalViewport: React.FC<InternalViewportProps> = ({
             type="button"
             onClick={() => {
               setRuntimeBlocked(true);
-              setRuntimeErrorReason('Refused to connect or display inline');
+              setRuntimeErrorReason('Destination refused inline display');
               onLoadComplete(tab.id);
             }}
             className="text-[#D6A85C] hover:text-[#F0D5A0] inline-flex items-center gap-1"
           >
             <AlertTriangle className="w-3 h-3" />
-            <span>Site Refused Frame?</span>
+            <span>Not Loading?</span>
           </button>
         </div>
       </div>
 
-      {/* Full-Width, Full-Height Dedicated Website Viewing Area (No Cards, No Padding, No Borders) */}
+      {/* Dedicated Full-Viewport Website Area */}
       <div className="relative flex-1 w-full min-h-0 bg-white overflow-hidden">
         {!iframeReady && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#08090B]/95 text-center px-4 pointer-events-none">
@@ -341,10 +314,10 @@ export const InternalViewport: React.FC<InternalViewportProps> = ({
         )}
         <iframe
           ref={iframeRef}
-          key={`${tab.id}-${refreshNonce}`}
+          key={`${tab.id}-${tab.url}-${refreshNonce}`}
           data-testid="zero-browser-iframe"
           title={tab.title}
-          src={tab.url}
+          src={frameSrc}
           sandbox="allow-scripts allow-same-origin allow-forms"
           referrerPolicy="no-referrer-when-downgrade"
           onLoad={() => {

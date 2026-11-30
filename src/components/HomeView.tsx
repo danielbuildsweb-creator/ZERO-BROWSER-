@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Bookmark,
   ChevronDown,
   Clock,
   Edit3,
+  EyeOff,
   Loader2,
   Plus,
   Search,
@@ -22,11 +23,17 @@ import {
   SearchEngineId,
   ZeroSettings,
 } from '../types/browser';
-import { INITIAL_REGIONS, SEARCH_ENGINES, formatHostLabel, formatRelativeTime, isValidHttpUrl } from '../utils/url';
+import {
+  INITIAL_REGIONS,
+  SEARCH_ENGINES,
+  formatHostLabel,
+  formatRelativeTime,
+  getLocalSearchSuggestions,
+  isValidHttpUrl,
+} from '../utils/url';
 import { triggerHaptic } from '../utils/haptics';
 import { ZeroEmblem, ZeroWordmark } from './ZeroLogo';
 import { SiteFavicon } from './SiteFavicon';
-import { PWAInstallControl } from './PWAInstallControl';
 
 interface HomeViewProps {
   settings: ZeroSettings;
@@ -36,6 +43,7 @@ interface HomeViewProps {
   bookmarks: BookmarkItem[];
   onNavigateUrlOrSearch: (rawInput: string, engine: SearchEngineId) => void;
   onChangeSearchEngine: (engine: SearchEngineId) => void;
+  onCreatePrivateTab: () => void;
   onAddShortcut: (title: string, url: string) => void;
   onRemoveShortcut: (id: string) => void;
   onOpenSettings: () => void;
@@ -51,6 +59,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   bookmarks,
   onNavigateUrlOrSearch,
   onChangeSearchEngine,
+  onCreatePrivateTab,
   onAddShortcut,
   onRemoveShortcut,
   onOpenSettings,
@@ -60,6 +69,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [query, setQuery] = useState('');
   const [activeEngine, setActiveEngine] = useState<SearchEngineId>(settings.defaultSearchEngine);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSearchFocused, setIsSearchFocused] = useState(false);
 
   const [editingShortcuts, setEditingShortcuts] = useState(false);
   const [showAddShortcut, setShowAddShortcut] = useState(false);
@@ -67,23 +77,32 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [newShortcutUrl, setNewShortcutUrl] = useState('');
   const [shortcutError, setShortcutError] = useState('');
 
-  // Keep engine dropdown synchronized if default setting changes
+  const searchContainerRef = useRef<HTMLFormElement | null>(null);
+
   React.useEffect(() => {
     setActiveEngine(settings.defaultSearchEngine);
   }, [settings.defaultSearchEngine]);
 
   const selectedRegionObj = INITIAL_REGIONS.find((r) => r.code === settings.selectedRegion);
 
+  const localSuggestions = useMemo(
+    () => getLocalSearchSuggestions(query, shortcuts, bookmarks, recentHistory, 5),
+    [query, shortcuts, bookmarks, recentHistory]
+  );
+
+  const showSuggestions = isSearchFocused && query.trim().length > 0 && localSuggestions.length > 0;
+
   const handleSubmitSearch = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = query.trim();
-    if (!trimmed) return;
+    if (!trimmed || isSubmitting) return;
     triggerHaptic('medium');
     setIsSubmitting(true);
+    setIsSearchFocused(false);
     window.setTimeout(() => {
       setIsSubmitting(false);
       onNavigateUrlOrSearch(trimmed, activeEngine);
-    }, 120);
+    }, 90);
   };
 
   const handleAddShortcutSubmit = (e: React.FormEvent) => {
@@ -91,14 +110,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
     const title = newShortcutTitle.trim();
     const { valid, normalized } = isValidHttpUrl(newShortcutUrl);
     if (!title) {
+      triggerHaptic('error');
       setShortcutError('Enter a shortcut name.');
       return;
     }
     if (!valid) {
+      triggerHaptic('error');
       setShortcutError('Enter a valid website address (e.g., github.com).');
       return;
     }
-    triggerHaptic('light');
+    triggerHaptic('success');
     onAddShortcut(title, normalized);
     setNewShortcutTitle('');
     setNewShortcutUrl('');
@@ -137,8 +158,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </span>
           </div>
 
-          <PWAInstallControl compact />
-
           <button
             type="button"
             aria-label="Open settings"
@@ -153,8 +172,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </header>
 
-      {/* Welcome & Prominent Search / Omnibox Section */}
-      <section aria-labelledby="home-welcome-heading" className="mt-4 sm:mt-8 lg:mt-10">
+      {/* Welcome & Prominent Browser Search / Address Experience */}
+      <section aria-labelledby="home-welcome-heading" className="mt-3 sm:mt-7 lg:mt-9">
         <div className="max-w-2xl mx-auto text-center">
           <h1
             id="home-welcome-heading"
@@ -162,19 +181,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
           >
             Welcome to ZERO.
           </h1>
-          <p className="mt-2 text-sm sm:text-base text-[#858991]">
-            Your next destination is one search away.
+          <p className="mt-1.5 text-sm sm:text-base text-[#858991]">
+            Browse Beyond Limits.
           </p>
         </div>
 
         <form
+          ref={searchContainerRef}
           onSubmit={handleSubmitSearch}
-          className="mt-6 max-w-2xl mx-auto"
+          className="relative mt-5 max-w-2xl mx-auto"
           role="search"
           aria-label="Search the web or enter website URL"
         >
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2 rounded-2xl border border-white/[0.08] bg-[#101216]/95 p-2 shadow-lg focus-within:border-[#D6A85C]/60 transition-colors">
-            {/* Search Engine Selector */}
+          <div className="flex items-center justify-between gap-2 mb-2 px-0.5">
+            <label
+              htmlFor="home-search-input"
+              className="text-xs sm:text-sm font-medium text-[#F5F5F5]"
+            >
+              Search or enter an address
+            </label>
+
+            {/* Clean Search Engine Selector */}
             <div className="relative flex items-center shrink-0">
               <label htmlFor="home-search-engine" className="sr-only">
                 Search engine
@@ -184,10 +211,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 value={activeEngine}
                 onChange={(e) => {
                   const next = e.target.value as SearchEngineId;
+                  triggerHaptic('selection');
                   setActiveEngine(next);
                   onChangeSearchEngine(next);
                 }}
-                className="appearance-none min-h-[44px] w-full sm:w-auto rounded-xl bg-[#15181D] border border-white/[0.08] pl-3.5 pr-9 text-xs font-medium text-[#F0D5A0] focus:outline-none focus:ring-2 focus:ring-[#D6A85C]/60 cursor-pointer"
+                className="appearance-none min-h-[34px] rounded-lg bg-[#15181D] border border-white/[0.08] pl-2.5 pr-7 text-xs font-medium text-[#F0D5A0] focus:outline-none focus:ring-2 focus:ring-[#D6A85C]/50 cursor-pointer"
               >
                 {Object.values(SEARCH_ENGINES).map((engine) => (
                   <option key={engine.id} value={engine.id} className="bg-[#101216] text-[#F5F5F5]">
@@ -196,59 +224,119 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 ))}
               </select>
               <ChevronDown
-                className="pointer-events-none absolute right-3 w-3.5 h-3.5 text-[#858991]"
+                className="pointer-events-none absolute right-2 w-3.5 h-3.5 text-[#858991]"
                 aria-hidden="true"
               />
             </div>
-
-            {/* Address / Search Input + Clear + Submit */}
-            <div className="flex flex-1 items-center gap-1.5 min-w-0">
-              <Search className="w-4 h-4 text-[#858991] ml-2 shrink-0 hidden sm:block" aria-hidden="true" />
-              <label htmlFor="home-search-input" className="sr-only">
-                Search or enter website URL
-              </label>
-              <input
-                id="home-search-input"
-                type="text"
-                inputMode="url"
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={`Search ${SEARCH_ENGINES[activeEngine].name} or enter URL`}
-                className="flex-1 min-w-0 min-h-[44px] bg-transparent px-2 text-sm sm:text-base text-[#F5F5F5] placeholder:text-[#858991] focus:outline-none"
-              />
-              {query.length > 0 && (
-                <button
-                  type="button"
-                  aria-label="Clear search input"
-                  onClick={() => setQuery('')}
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#858991] hover:text-[#F5F5F5] transition-colors shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-              <button
-                type="submit"
-                disabled={!query.trim() || isSubmitting}
-                aria-label="Go to destination"
-                className="min-h-[44px] px-4 rounded-xl bg-[#D6A85C] text-[#08090B] font-semibold text-sm flex items-center justify-center gap-1.5 hover:bg-[#F0D5A0] disabled:opacity-40 disabled:cursor-not-allowed transition-colors shrink-0 whitespace-nowrap"
-              >
-                {isSubmitting ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <>
-                    <span>Go</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </>
-                )}
-              </button>
-            </div>
           </div>
 
+          {/* Dominant Search / Address Bar */}
+          <div className="flex items-center gap-2 rounded-2xl border border-white/[0.12] bg-[#101216]/95 p-1.5 sm:p-2 transition-colors focus-within:border-[#D6A85C]/70 focus-within:bg-[#15181D]/95">
+            <Search className="w-4 h-4 sm:w-5 sm:h-5 text-[#D6A85C] ml-2.5 shrink-0" aria-hidden="true" />
+            <input
+              id="home-search-input"
+              type="text"
+              inputMode="url"
+              enterKeyHint="go"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={query}
+              onFocus={() => {
+                setIsSearchFocused(true);
+                window.setTimeout(() => {
+                  searchContainerRef.current?.scrollIntoView({
+                    block: 'center',
+                    behavior: 'smooth',
+                  });
+                }, 140);
+              }}
+              onBlur={() => {
+                window.setTimeout(() => setIsSearchFocused(false), 150);
+              }}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search the web or enter a website address…"
+              className="flex-1 min-w-0 min-h-[48px] bg-transparent px-1 text-sm sm:text-base text-[#F5F5F5] placeholder:text-[#858991] focus:outline-none"
+            />
+            {query.length > 0 && (
+              <button
+                type="button"
+                aria-label="Clear search input"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setQuery('');
+                }}
+                className="min-h-[44px] min-w-[40px] flex items-center justify-center rounded-xl text-[#858991] hover:text-[#F5F5F5] transition-colors shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="submit"
+              disabled={!query.trim() || isSubmitting}
+              aria-label="Go to destination"
+              className="min-h-[46px] px-4 rounded-xl bg-[#D6A85C] text-[#08090B] font-semibold text-sm flex items-center justify-center gap-1.5 hover:bg-[#F0D5A0] disabled:opacity-40 disabled:cursor-not-allowed transition-colors shrink-0 whitespace-nowrap"
+            >
+              {isSubmitting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <>
+                  <span>Go</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Lightweight Local Suggestions (History, Bookmarks & Shortcuts only) */}
+          {showSuggestions && (
+            <ul
+              aria-label="Local suggestions"
+              className="mt-1.5 rounded-2xl border border-white/[0.1] bg-[#101216] divide-y divide-white/[0.06] shadow-xl overflow-hidden"
+            >
+              {localSuggestions.map((item) => (
+                <li key={`${item.source}-${item.id}`}>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      triggerHaptic('light');
+                      setQuery('');
+                      setIsSearchFocused(false);
+                      onNavigateUrlOrSearch(item.url, activeEngine);
+                    }}
+                    className="w-full min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-white/[0.04] transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <SiteFavicon url={item.url} title={item.title} size="sm" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-[#F5F5F5]">{item.title}</p>
+                        <p className="truncate text-xs text-[#858991] font-mono-tabular">
+                          {formatHostLabel(item.url)}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-[11px] uppercase tracking-wider text-[#858991] shrink-0">
+                      {item.source}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
           <div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-[#858991]">
-            <span>{settings.privateBrowsingDefault ? 'Private Tabs Enabled' : 'Standard Session'}</span>
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                onCreatePrivateTab();
+              }}
+              className="inline-flex items-center gap-1.5 text-[#F0D5A0] hover:text-[#D6A85C] transition-colors"
+            >
+              <EyeOff className="w-3.5 h-3.5" />
+              <span>New Private Tab</span>
+            </button>
             <span aria-hidden="true">·</span>
             <span>
               Routing: {settings.connectionMode === 'direct' ? 'Direct' : `${selectedRegionObj?.name ?? settings.selectedRegion} (Unconfigured)`}
@@ -365,7 +453,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               No Quick Access shortcuts yet. Tap Add to pin your favorite destinations.
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5 sm:gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2.5 sm:gap-3">
               {shortcuts.map((item) => (
                 <div key={item.id} className="relative group">
                   <button
@@ -375,9 +463,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       triggerHaptic('light');
                       onNavigateUrlOrSearch(item.url, activeEngine);
                     }}
-                    className="w-full min-h-[84px] flex flex-col items-center justify-center gap-2 rounded-2xl border border-white/[0.08] bg-[#101216]/90 p-3 hover:border-[#D6A85C]/45 hover:bg-[#15181D] transition-colors text-center"
+                    className="w-full h-[90px] flex flex-col items-center justify-center gap-2 rounded-2xl border border-white/[0.08] bg-[#101216]/90 p-3 hover:border-[#D6A85C]/45 hover:bg-[#15181D] transition-colors text-center"
                   >
-                    <SiteFavicon url={item.url} title={item.title} size="md" />
+                    <SiteFavicon url={item.url} title={item.title} iconKey={item.iconKey} size="md" />
                     <span className="w-full truncate text-xs font-medium text-[#F5F5F5]">
                       {item.title}
                     </span>
@@ -428,9 +516,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
 
               {recentHistory.length === 0 ? (
-                <p className="text-sm text-[#858991] py-4">
-                  Websites you visit and searches you run will appear here.
-                </p>
+                <div className="py-5 flex flex-col items-center justify-center text-center gap-1.5">
+                  <Clock className="w-5 h-5 text-[#858991]/70" aria-hidden="true" />
+                  <p className="text-sm text-[#858991]">
+                    Websites you visit and searches you run will appear here.
+                  </p>
+                </div>
               ) : (
                 <ul className="divide-y divide-white/[0.06]">
                   {recentHistory.slice(0, 4).map((entry) => (
@@ -484,9 +575,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
 
               {bookmarks.length === 0 ? (
-                <p className="text-sm text-[#858991] py-4">
-                  Save websites from the browser bar or Bookmarks manager.
-                </p>
+                <div className="py-5 flex flex-col items-center justify-center text-center gap-1.5">
+                  <Bookmark className="w-5 h-5 text-[#858991]/70" aria-hidden="true" />
+                  <p className="text-sm text-[#858991]">
+                    Save websites from the browser bar or Bookmarks manager.
+                  </p>
+                </div>
               ) : (
                 <ul className="divide-y divide-white/[0.06]">
                   {bookmarks.slice(0, 4).map((bm) => (
@@ -529,7 +623,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               ZERO Engine &amp; Shield Foundation
             </p>
             <p className="text-xs text-[#858991]">
-              Web foundation active · Native WKWebView interception &amp; regional proxy tunnel queued for Phase 2
+              Web foundation active · Request-level blocking &amp; regional proxy tunnel require backend or native engine
             </p>
           </div>
         </div>

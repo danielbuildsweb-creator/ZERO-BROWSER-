@@ -3,13 +3,17 @@ import assert from 'node:assert/strict';
 import {
   buildEmbeddableSearchUrl,
   buildWKWebViewConfig,
+  closeAllPrivateTabsInList,
   closeTabInList,
   createBrowserTab,
   extractSearchQueryFromUrl,
+  filterPersistableTabs,
   getActiveShieldCount,
   goBackTabState,
   goForwardTabState,
   navigateTabState,
+  remoteBrowserEngine,
+  RemoteBrowserEngine,
   webBrowserEngine,
 } from './browserEngine';
 import { DEFAULT_SETTINGS } from '../storage/zeroDb';
@@ -41,21 +45,38 @@ test('closeTabInList creates a fresh tab if closing the last tab', () => {
   assert.equal(result.nextActiveTabId, result.tabs[0].id);
 });
 
-test('webBrowserEngine classifies all 6 tested domains accurately', () => {
+test('webBrowserEngine classifies embeddable endpoints, official iframe endpoints, and restricted domains accurately', () => {
   assert.equal(webBrowserEngine.capabilities.runtime, 'web-foundation');
   assert.equal(webBrowserEngine.capabilities.supportsFullWebRendering, false);
   assert.equal(webBrowserEngine.evaluateCompatibility('zero://engine'), 'internal');
 
-  // Tested embeddable destinations
-  assert.equal(webBrowserEngine.evaluateCompatibility('https://www.wikipedia.org'), 'embeddable');
+  // Direct embeddable destinations
+  assert.equal(webBrowserEngine.evaluateCompatibility('https://www.wikipedia.org/'), 'embeddable');
   assert.equal(webBrowserEngine.evaluateCompatibility('https://www.bing.com/search?q=zero'), 'embeddable');
 
-  // Tested restricted destinations
-  assert.equal(webBrowserEngine.evaluateCompatibility('https://www.google.com'), 'frame-blocked');
-  assert.equal(webBrowserEngine.evaluateCompatibility('https://www.youtube.com'), 'frame-blocked');
-  assert.equal(webBrowserEngine.evaluateCompatibility('https://www.bing.com'), 'frame-blocked');
-  assert.equal(webBrowserEngine.evaluateCompatibility('https://www.reddit.com'), 'frame-blocked');
-  assert.equal(webBrowserEngine.evaluateCompatibility('https://www.linkedin.com'), 'frame-blocked');
+  // Official embed endpoints preserve original URL while supplying iframe-capable endpoint
+  const googleHome = webBrowserEngine.assessFrameCompatibility('https://www.google.com/');
+  assert.equal(googleHome.status, 'embeddable');
+  assert.equal(googleHome.resolutionStrategy, 'official-embed-endpoint');
+  assert.equal(googleHome.frameSrcUrl, 'https://www.google.com/webhp?igu=1');
+
+  const googleSearch = webBrowserEngine.assessFrameCompatibility('https://www.google.com/search?q=Hello%20World');
+  assert.equal(googleSearch.status, 'embeddable');
+  assert.equal(googleSearch.resolutionStrategy, 'official-embed-endpoint');
+  assert.equal(googleSearch.frameSrcUrl, 'https://www.google.com/search?q=Hello+World&igu=1');
+
+  const ytVideo = webBrowserEngine.assessFrameCompatibility('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+  assert.equal(ytVideo.status, 'embeddable');
+  assert.equal(ytVideo.frameSrcUrl, 'https://www.youtube.com/embed/dQw4w9WgXcQ');
+
+  // Restricted destinations that genuinely enforce X-Frame-Options / CSP frame-ancestors
+  assert.equal(webBrowserEngine.evaluateCompatibility('https://www.youtube.com/'), 'frame-blocked');
+  assert.equal(webBrowserEngine.evaluateCompatibility('https://www.facebook.com/'), 'frame-blocked');
+  assert.equal(webBrowserEngine.evaluateCompatibility('https://www.bing.com/'), 'frame-blocked');
+  assert.equal(webBrowserEngine.evaluateCompatibility('https://www.reddit.com/'), 'frame-blocked');
+  assert.equal(webBrowserEngine.evaluateCompatibility('https://www.linkedin.com/'), 'frame-blocked');
+  assert.equal(webBrowserEngine.evaluateCompatibility('https://x.com/'), 'frame-blocked');
+  assert.equal(webBrowserEngine.evaluateCompatibility('https://duckduckgo.com/?q=Hello%20World'), 'frame-blocked');
 });
 
 test('decidePolicyForLink handles normal links, hashes, target=_blank, and unsafe schemes inside ZERO', () => {
@@ -123,4 +144,34 @@ test('getActiveShieldCount counts enabled protection layers', () => {
     }),
     2
   );
+});
+
+test('filterPersistableTabs and closeAllPrivateTabsInList enforce strict private tab isolation', () => {
+  const std = createBrowserTab({ id: 'std-1', url: 'https://www.wikipedia.org', title: 'Wikipedia', isPrivate: false });
+  const priv1 = createBrowserTab({ id: 'priv-1', url: 'https://www.reddit.com', title: 'Reddit', isPrivate: true });
+  const priv2 = createBrowserTab({ id: 'priv-2', url: 'zero://start', title: 'Private Tab', isPrivate: true });
+
+  assert.deepEqual(filterPersistableTabs([std, priv1, priv2]).map((t) => t.id), ['std-1']);
+
+  const clearedWithStd = closeAllPrivateTabsInList([std, priv1, priv2], 'priv-1');
+  assert.deepEqual(clearedWithStd.tabs.map((t) => t.id), ['std-1']);
+  assert.equal(clearedWithStd.nextActiveTabId, 'std-1');
+
+  const clearedOnlyPrivate = closeAllPrivateTabsInList([priv1, priv2], 'priv-2');
+  assert.equal(clearedOnlyPrivate.tabs.length, 1);
+  assert.equal(clearedOnlyPrivate.tabs[0].isPrivate, false);
+  assert.equal(clearedOnlyPrivate.tabs[0].url, 'zero://start');
+  assert.equal(clearedOnlyPrivate.nextActiveTabId, clearedOnlyPrivate.tabs[0].id);
+});
+
+test('RemoteBrowserEngine remains honestly unconfigured unless a remote endpoint is provided', () => {
+  assert.equal(remoteBrowserEngine.isConfigured, false);
+  assert.equal(remoteBrowserEngine.capabilities.runtime, 'remote-chromium');
+  assert.equal(remoteBrowserEngine.capabilities.supportsFullWebRendering, false);
+  assert.equal(remoteBrowserEngine.evaluateCompatibility('https://www.reddit.com/'), 'frame-blocked');
+
+  const configured = new RemoteBrowserEngine({ endpointUrl: 'https://remote.example.invalid' });
+  assert.equal(configured.isConfigured, true);
+  assert.equal(configured.capabilities.supportsFullWebRendering, true);
+  assert.equal(configured.evaluateCompatibility('https://www.reddit.com/'), 'embeddable');
 });

@@ -175,3 +175,51 @@ export function formatTimestampTime(timestamp: number): string {
     minute: '2-digit',
   });
 }
+
+export interface LocalSearchSuggestion {
+  id: string;
+  title: string;
+  url: string;
+  source: 'shortcut' | 'bookmark' | 'history';
+}
+
+/**
+ * Generates deduplicated, lightweight local suggestions strictly from user's
+ * Quick Access shortcuts, bookmarks, and non-private browsing history.
+ */
+export function getLocalSearchSuggestions(
+  rawQuery: string,
+  shortcuts: Array<{ id: string; title: string; url: string }>,
+  bookmarks: Array<{ id: string; title: string; url: string }>,
+  history: Array<{ id: string; title: string; url: string }>,
+  limit: number = 5
+): LocalSearchSuggestion[] {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return [];
+
+  const seenUrls = new Set<string>();
+  const results: LocalSearchSuggestion[] = [];
+
+  const pushIfMatch = (
+    item: { id: string; title: string; url: string },
+    source: LocalSearchSuggestion['source']
+  ) => {
+    if (results.length >= limit) return;
+    const normalizedUrl = item.url.toLowerCase();
+    if (seenUrls.has(normalizedUrl)) return;
+    if (
+      item.title.toLowerCase().includes(q) ||
+      formatHostLabel(item.url).toLowerCase().includes(q) ||
+      normalizedUrl.includes(q)
+    ) {
+      seenUrls.add(normalizedUrl);
+      results.push({ id: item.id, title: item.title, url: item.url, source });
+    }
+  };
+
+  for (const s of shortcuts) pushIfMatch(s, 'shortcut');
+  for (const b of bookmarks) pushIfMatch(b, 'bookmark');
+  for (const h of history) pushIfMatch(h, 'history');
+
+  return results;
+}

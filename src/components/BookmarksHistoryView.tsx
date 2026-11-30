@@ -330,8 +330,22 @@ export const BookmarksHistoryView: React.FC<BookmarksHistoryViewProps> = ({
           </div>
 
           {filteredBookmarks.length === 0 ? (
-            <div className="rounded-2xl border border-white/[0.08] bg-[#101216]/85 p-8 text-center text-sm text-[#858991]">
-              No matching bookmarks found.
+            <div className="rounded-2xl border border-white/[0.08] bg-[#101216]/85 p-8 text-center flex flex-col items-center gap-2.5">
+              <Bookmark className="w-6 h-6 text-[#858991]/80" aria-hidden="true" />
+              <p className="text-sm text-[#858991]">
+                {bookmarks.length === 0
+                  ? 'No bookmarks saved yet.'
+                  : 'No matching bookmarks found.'}
+              </p>
+              {bookmarks.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAddForm(true)}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#D6A85C] text-[#08090B] text-xs font-semibold hover:bg-[#F0D5A0]"
+                >
+                  Add First Bookmark
+                </button>
+              )}
             </div>
           ) : (
             <ul className="rounded-2xl border border-white/[0.08] bg-[#101216]/90 divide-y divide-white/[0.06]">
@@ -438,10 +452,13 @@ export const BookmarksHistoryView: React.FC<BookmarksHistoryViewProps> = ({
       {section === 'history' && (
         <div className="mt-4">
           {filteredHistory.length === 0 ? (
-            <div className="rounded-2xl border border-white/[0.08] bg-[#101216]/85 p-8 text-center text-sm text-[#858991]">
-              {history.length === 0
-                ? 'Your browsing history is empty.'
-                : 'No history entries match your search.'}
+            <div className="rounded-2xl border border-white/[0.08] bg-[#101216]/85 p-8 text-center flex flex-col items-center gap-2">
+              <Clock className="w-6 h-6 text-[#858991]/80" aria-hidden="true" />
+              <p className="text-sm text-[#858991]">
+                {history.length === 0
+                  ? 'Your browsing history is empty.'
+                  : 'No history entries match your search.'}
+              </p>
             </div>
           ) : (
             <ul className="rounded-2xl border border-white/[0.08] bg-[#101216]/90 divide-y divide-white/[0.06]">

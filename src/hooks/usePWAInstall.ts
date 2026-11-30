@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { isTelegramMiniApp } from '../utils/telegram';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -9,12 +10,22 @@ export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
+  const [isTelegram, setIsTelegram] = useState(() => isTelegramMiniApp());
 
   useEffect(() => {
+    const insideTelegram = isTelegramMiniApp();
+    setIsTelegram(insideTelegram);
+
     const isStandalone =
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as unknown as { standalone?: boolean }).standalone === true;
     setIsInstalled(isStandalone);
+
+    if (insideTelegram) {
+      setIsIOS(false);
+      setDeferredPrompt(null);
+      return;
+    }
 
     const ua = window.navigator.userAgent.toLowerCase();
     setIsIOS(/iphone|ipad|ipod/.test(ua));
@@ -39,7 +50,7 @@ export function usePWAInstall() {
   }, []);
 
   const install = async (): Promise<boolean> => {
-    if (!deferredPrompt) return false;
+    if (isTelegram || !deferredPrompt) return false;
     await deferredPrompt.prompt();
     const { outcome } = await deferredPrompt.userChoice;
     if (outcome === 'accepted') {
@@ -51,9 +62,10 @@ export function usePWAInstall() {
   };
 
   return {
-    isInstallable: !!deferredPrompt,
+    isInstallable: !isTelegram && !!deferredPrompt,
     isInstalled,
-    isIOS,
+    isIOS: !isTelegram && isIOS,
+    isTelegram,
     install,
   };
 }
