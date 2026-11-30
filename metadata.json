@@ -1,0 +1,6 @@
+{
+  "name": "ZERO Browser",
+  "description": "Browse Beyond Limits. A futuristic, mobile-first browser foundation with privacy controls, tab management, and regional routing architecture.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

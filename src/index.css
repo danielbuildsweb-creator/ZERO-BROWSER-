@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", system-ui, -apple-system, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --zero-bg-primary: #08090B;
+  --zero-bg-secondary: #101216;
+  --zero-bg-surface: #15181D;
+  --zero-accent: #D6A85C;
+  --zero-accent-soft: #F0D5A0;
+  --zero-text-primary: #F5F5F5;
+  --zero-text-secondary: #858991;
+  --zero-border: rgba(255, 255, 255, 0.08);
+  --zero-tg-safe-top: 0px;
+  --zero-tg-safe-bottom: 0px;
+  --zero-viewport-height: 100dvh;
+  --zero-safe-top: max(env(safe-area-inset-top, 0px), var(--zero-tg-safe-top, 0px));
+  --zero-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--zero-tg-safe-bottom, 0px));
+}
+
+html,
+body,
+#root {
+  min-height: var(--zero-viewport-height, 100dvh);
+  background-color: #08090B;
+  color: #F5F5F5;
+  font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Smooth scrolling while honoring reduced motion */
+html {
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.font-display {
+  font-family: "Outfit", system-ui, -apple-system, sans-serif;
+}
+
+.font-mono-tabular {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Safe-area spacing helpers for iPhone notch/Dynamic Island, Telegram header controls, and home indicator */
+.pt-safe {
+  padding-top: var(--zero-safe-top);
+}
+
+.pb-safe {
+  padding-bottom: var(--zero-safe-bottom);
+}
+
+/* Custom subtle dark scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(214, 168, 92, 0.4);
+}
